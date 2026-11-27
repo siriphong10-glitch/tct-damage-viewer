@@ -22,5 +22,6 @@ window.APP_CONFIG = {
   ownerEmail: "siriphong10@gmail.com",
   // จำนวนจุดสูงสุดที่แสดงพร้อมกัน
   pointBudgetDesktop: 3000000,
-  pointBudgetMobile: 1000000
+  pointBudgetMobile: 1000000,
+  pointBudgetSaver: 300000
 };

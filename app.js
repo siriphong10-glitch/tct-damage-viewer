@@ -14,6 +14,7 @@ const KEY_STORE = "dmgtags-editkey";
   const m = /(?:^|[#&])edit=([A-Za-z0-9]+)/.exec(location.hash);
   if (m) { try { localStorage.setItem(KEY_STORE, m[1]); } catch (_) {} C.editKey = m[1]; }
   else { try { C.editKey = localStorage.getItem(KEY_STORE) || ""; } catch (_) {} }
+  C.onAutoBackup = () => toast("ระบบสำรองโมเดลไว้ก่อนการแก้ไขครั้งนี้แล้ว (สำรองอัตโนมัติก่อนทีม CPAC แก้ไข)", 5000);
   C.onKeyRejected = () => {
     try { localStorage.removeItem(KEY_STORE); } catch (_) {}
     toast("ลิงก์แก้ไขนี้ใช้ไม่ได้แล้ว — เปิดดูได้อย่างเดียว", 6000);
@@ -22,13 +23,15 @@ const KEY_STORE = "dmgtags-editkey";
 addEventListener("hashchange", () => { if (/(?:^|[#&])edit=/.test(location.hash)) location.reload(); });
 const shareUrl = () => { const u = new URL(location.href); u.search = ""; u.hash = ""; return u; };
 
-// ระดับความรุนแรงตามรายงาน (0 = รายงานไม่ระบุ)
+// สถานะความเสียหาย: ระดับความรุนแรงตามรายงาน + ซ่อมแซมแล้ว (0 = รายงานไม่ระบุ)
 const SEVERITY = [
-  { key: 1, label: "เล็กน้อย", color: "#3fb950" },
-  { key: 2, label: "ปานกลาง", color: "#d29922" },
+  { key: 1, label: "เล็กน้อย", color: "#e3b341" },
+  { key: 2, label: "ปานกลาง", color: "#f0883e" },
   { key: 3, label: "เร่งด่วน", color: "#f85149" },
+  { key: 4, label: "ซ่อมแซมแล้ว", color: "#3fb950" },
   { key: 0, label: "ไม่ระบุ", color: "#8b949e" },
 ];
+const REPAIRED = 4;
 // ประเภทตามรายงาน (+ อื่น ๆ)
 const DAMAGE_TYPES = [
   "เหล็กเสริมเป็นสนิม",
@@ -42,7 +45,12 @@ const DAMAGE_TYPES = [
   "อื่น ๆ",
 ];
 const isCrack = (type) => /แตกร้าว|รอยร้าว/.test(type || "");
-const sev = (k) => SEVERITY.find((s) => s.key === Number(k)) || (Number(k) >= 4 ? SEVERITY[2] : { label: "-", color: "#888" });
+const sev = (k) => SEVERITY.find((s) => s.key === Number(k)) || { label: "-", color: "#888" };
+// ตั้งค่าเฉพาะอุปกรณ์นี้
+const PREF = { autoPhotos: "dmgtags-autophotos", saver: "dmgtags-datasaver" };
+const pref = (k) => { try { return localStorage.getItem(k) === "1"; } catch (_) { return false; } };
+const setPref = (k, v) => { try { localStorage.setItem(k, v ? "1" : "0"); } catch (_) {} };
+const kb = (b) => (b >= 1048576 ? (b / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round((b || 0) / 1024)) + " KB");
 
 // ---------- state ----------
 let data = { version: 1, project: C.projectTitle, tags: [] };
@@ -125,7 +133,8 @@ viewer.setEDLEnabled(false);
 viewer.setFOV(60);
 viewer.setBackground("gradient");
 const coarse = matchMedia("(pointer:coarse)").matches;
-viewer.setPointBudget(coarse ? C.pointBudgetMobile : C.pointBudgetDesktop);
+const applyBudget = () => viewer.setPointBudget(pref(PREF.saver) ? (C.pointBudgetSaver || 300000) : (coarse ? C.pointBudgetMobile : C.pointBudgetDesktop));
+applyBudget();
 viewer.setMinNodeSize(30);
 
 $id("projTitle").textContent = C.projectTitle;
@@ -136,7 +145,17 @@ function applyAuth() {
   if (!draw) $id("editbar").hidden = !EDIT;
   const b = $id("btnLogin");
   $id("menuShare").hidden = !EDIT; $id("menuTools").hidden = !EDIT;
-  if (!store || store.kind === "gas" || (!params.has("admin") && !(auth.user && !auth.user.isAnonymous))) { b.hidden = true; $id("menuEditors").hidden = true; renderList(); return; }
+  if (store && store.kind === "gas") {
+    const staff = EDIT && auth.role !== "cpac";
+    // เมนูที่ลบ/ย้อน/นำเข้าข้อมูลจำนวนมาก: เฉพาะเจ้าของและทีม
+    document.querySelectorAll("[data-staff]").forEach((el) => (el.hidden = !staff));
+    b.hidden = false; $id("menuEditors").hidden = true;
+    b.textContent = EDIT ? `แก้ไขในนาม ${auth.name || ""} ▾` : "🔑 เข้าสู่โหมดแก้ไข";
+    b.title = EDIT ? "กดเพื่อออกจากโหมดแก้ไข" : "ใส่รหัสเพื่อแก้ไขข้อมูล";
+    if (panelMode === "detail" && activeDoc) { const t = data.tags.find((x) => x._doc === activeDoc); if (t) showDetail(t.id); }
+    renderList(); return;
+  }
+  if (!store || (!params.has("admin") && !(auth.user && !auth.user.isAnonymous))) { b.hidden = true; $id("menuEditors").hidden = true; renderList(); return; }
   b.hidden = false;
   if (!auth.user || auth.user.isAnonymous) { b.textContent = "เข้าสู่ระบบ"; b.title = "เข้าสู่ระบบเพื่อแก้ไข (เฉพาะผู้ที่ได้รับสิทธิ์)"; }
   else { b.textContent = auth.email.split("@")[0] + (EDIT ? "" : " (ดูอย่างเดียว)"); b.title = auth.email + " — กดเพื่อดูตัวเลือก"; }
@@ -174,7 +193,7 @@ async function loadTags() {
   if (C.mockStore || C.gasUrl || C.firebase) {
     try {
       if (C.mockStore) store = (await import(C.mockStore)).createMockStore(C);
-      else if (C.gasUrl) store = (await import("./libs/gas-store.js?v=20261120a")).createGasStore(C);
+      else if (C.gasUrl) store = (await import("./libs/gas-store.js?v=20261128a")).createGasStore(C);
       else store = (await import("./libs/store.bundle.js")).createFirebaseStore(C);
     } catch (e) { console.error(e); store = null; toast("เชื่อมต่อฐานข้อมูลไม่ได้ — แสดงข้อมูลสำรอง", 5000); }
   }
@@ -188,7 +207,7 @@ async function loadTags() {
   store.onAuth((a) => { auth = a; applyAuth(); });
   store.subscribe(onTags, (e) => { console.error(e); setSync("err", "โหลดข้อมูลไม่ได้"); });
   if (store.subscribeMeta) store.subscribeMeta("grid", (m) => setGridMeta(m));
-  if (store.subscribeMeta) SP_KEYS.forEach((k) => store.subscribeMeta(k, (m) => { if (m && !m.deleted) savepoints[k] = m; else delete savepoints[k]; if (panelMode === "savepoint") showSavepointPanel(); }));
+  // จุด save โหลดเมื่อเปิดแผงเท่านั้น (ไฟล์ละหลายร้อย KB)
   applyAuth();
 }
 let pendingTags = null, tagTimer = 0;
@@ -265,15 +284,19 @@ async function writeTag(t, photos) {
   try { await store.saveTag(t, photos); }
   catch (e) { console.error(e); toast(e?.code === "permission-denied" ? "บันทึกไม่สำเร็จ: บัญชีนี้ไม่มีสิทธิ์แก้ไข" : "บันทึกไม่สำเร็จ: " + (e?.message || e), 6000); throw e; }
 }
-async function getPhotos(t) {
-  if (!t._doc || !store || !t.photoCount) return t.photos || [];
-  const key = t._doc + "|" + (t.updatedAt || "") + "|" + t.photoCount;
-  const c = photoCache.get(t._doc);
-  if (c && c.key === key) return c.photos;
-  const photos = await store.loadPhotos(t._doc);
-  photoCache.set(t._doc, { key, photos });
+// โหลดรูปของรายการ (group: "before" | "after") → [{name, url}] — จำไว้ในหน้าจนกว่ารูปจะเปลี่ยน
+async function getPhotoSet(t, group = "before") {
+  const n = group === "after" ? t.photoAfterCount : t.photoCount;
+  if (!t._doc || !store || !n) return group === "before" ? (t.photos || []).map((u) => ({ name: "", url: u })) : [];
+  const key = t._doc + "|" + group;
+  const sig = n + "|" + ((group === "after" ? t.photoAfterBytes : t.photoBytes) || "") + "|" + (t.updatedAt || "");
+  const c = photoCache.get(key);
+  if (c && c.sig === sig) return c.photos;
+  const photos = await store.loadPhotos(t._doc, group);
+  photoCache.set(key, { sig, photos });
   return photos;
 }
+async function getPhotos(t) { return (await getPhotoSet(t, "before")).map((p) => p.url); }
 
 // ---------- overlay geometry ----------
 // ให้พื้นที่ที่วาดถูกบังโดยผิวโมเดลที่อยู่ด้านหน้า (ไม่โปร่งแสง)
@@ -547,7 +570,8 @@ function showDetail(id) {
   const s = sev(t.severity);
   const rows = [
     ["ประเภท", esc(t.type)],
-    ["ระดับความรุนแรง", `<span class="sev-pill" style="background:${s.color}">${s.label}</span>`],
+    ["สถานะความเสียหาย", `<span class="sev-pill" style="background:${s.color}">${s.label}</span>`
+      + (Number(t.severity) === REPAIRED && t.severityBefore != null ? ` <span class="muted">ก่อนซ่อม: ${sev(t.severityBefore).label}</span>` : "")],
     ["ตำแหน่ง / องค์อาคาร", esc(t.element || "-")],
   ];
   if (t.reportArea != null) rows.push(["พื้นที่ตามรายงาน", `${fmt(t.reportArea)} ตร.ม.`]);
@@ -564,6 +588,10 @@ function showDetail(id) {
   }
   if (t.dimL || t.dimW || t.dimD) rows.push(["ขนาดที่วัดเพิ่ม", [t.dimL && `ยาว ${t.dimL} ม.`, t.dimW && `กว้าง ${t.dimW} ม.`, t.dimD && `ลึก ${t.dimD} มม.`].filter(Boolean).join(" · ")]);
   if (t.crackWidth) rows.push(["ความกว้างรอยร้าว", `${esc(t.crackWidth)} มม.`]);
+  if (Number(t.severity) === REPAIRED || t.repairDate || t.repairMethod) {
+    rows.push(["วันที่ซ่อม", esc(t.repairDate || "-")]);
+    rows.push(["วิธีซ่อม / ผู้ดำเนินการ", esc(t.repairMethod || "-")]);
+  }
   rows.push(["รายละเอียด", esc(t.description || "-")]);
   if (t.note) rows.push(["หมายเหตุ", esc(t.note)]);
   rows.push(["วันที่ตรวจ", esc(t.date || "-")]);
@@ -571,25 +599,41 @@ function showDetail(id) {
   rows.push(["พิกัด (UTM 47N)", `E ${fmt(t.position[0], 3)}<br>N ${fmt(t.position[1], 3)}<br>Z ${fmt(t.position[2], 3)}`]);
   if (t.reportPage) rows.push(["อ้างอิง", `รายงาน CPAC หน้า ${esc(t.reportPage)}${t.repairStatus && t.repairStatus !== "-" ? " · สถานะ: " + esc(t.repairStatus) : ""}`]);
   if (t.updatedBy) rows.push(["แก้ไขล่าสุดโดย", esc(t.updatedBy) + (t.updatedAt ? `<br><span class="muted">${esc(new Date(t.updatedAt).toLocaleString("th-TH"))}</span>` : "")]);
-  const nPhotos = t.photoCount ?? (t.photos || []).length;
-  const photos = nPhotos ? `<div class="photos" id="dPhotos"><span class="muted">กำลังโหลดรูป ${nPhotos} รูป…</span></div>` : "";
+  const nPhotos = t.photoCount ?? (t.photos || []).length, nAfter = t.photoAfterCount || 0;
+  const sz = (b) => (b ? ` (~${kb(b)})` : "");
+  rows.push(["รูปประกอบ", nPhotos || nAfter
+    ? [nPhotos ? `ก่อนซ่อม ${nPhotos} รูป${sz(t.photoBytes)}` : "", nAfter ? `หลังซ่อม ${nAfter} รูป${sz(t.photoAfterBytes)}` : ""].filter(Boolean).join(" · ")
+    : `<span class="muted">ไม่มีรูปประกอบ</span>`]);
+  const photoBox = (g, n, label) => n ? `<div class="photo-group"><div class="pg-head"><b>${label}</b>
+      <button class="btn small" data-pg="${g}">ดูรูป (${n})</button></div><div class="photos" id="dPhotos-${g}"></div></div>` : "";
+  const photos = photoBox("before", nPhotos, nAfter ? "รูปก่อนซ่อม" : "รูปประกอบ") + photoBox("after", nAfter, "รูปหลังซ่อม");
   const html = `<dl class="kv">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>${photos}
     <div class="actions">
       <button class="btn" id="dFly">ไปที่ตำแหน่งนี้</button>
       <button class="btn" id="dLink">คัดลอกลิงก์</button>
       ${EDIT && t.kind !== "area" ? `<button class="btn" id="dMove">ย้ายหมุด</button>` : ""}
       ${EDIT && t.needsReview ? `<button class="btn" id="dOk">ยืนยันตำแหน่งนี้</button>` : ""}
-      ${EDIT ? `<button class="btn primary" id="dEdit">แก้ไข</button><button class="btn danger" id="dDel">ลบ</button>` : ""}
+      ${EDIT ? `<button class="btn primary" id="dEdit">แก้ไข</button>` : ""}
+      ${EDIT && (auth.role !== "cpac" || t.createdRole === "cpac") ? `<button class="btn danger" id="dDel">ลบ</button>` : ""}
     </div>`;
   openPanel(`${t.id} · ${t.kind === "area" ? "พื้นที่ความเสียหาย" : "จุดความเสียหาย"}`, html);
   panelMode = "detail";
   $id("dFly").onclick = () => flyTo(t);
   $id("dLink").onclick = () => copyLink(t.id);
-  if (nPhotos) getPhotos(t).then((ps) => {
-    const box = $id("dPhotos"); if (!box || activeDoc !== (t._doc || null)) return;
-    box.innerHTML = ps.map((p, i) => `<img src="${p}" alt="รูปที่ ${i + 1}">`).join("");
-    box.querySelectorAll("img").forEach((img) => img.onclick = () => lightbox(img.src));
-  }).catch(() => { const box = $id("dPhotos"); if (box) box.innerHTML = `<span class="muted">โหลดรูปไม่ได้</span>`; });
+  // รูปโหลดเมื่อกด "ดูรูป" เท่านั้น (ประหยัดเน็ต) — เว้นแต่ตั้งค่าโหลดอัตโนมัติไว้ในอุปกรณ์นี้
+  const showGroup = (g) => {
+    const box = $id("dPhotos-" + g), btn = document.querySelector(`[data-pg="${g}"]`); if (!box) return;
+    if (btn) { btn.disabled = true; btn.textContent = "กำลังโหลด…"; }
+    getPhotoSet(t, g).then((ps) => {
+      if (activeDoc !== (t._doc || null) || !$id("dPhotos-" + g)) return;
+      box.innerHTML = ps.map((p, i) => `<img src="${p.url}" alt="รูปที่ ${i + 1}">`).join("") || `<span class="muted">ไม่พบรูป</span>`;
+      box.querySelectorAll("img").forEach((img) => img.onclick = () => lightbox(img.src));
+      if (btn) btn.remove();
+    }).catch(() => { box.innerHTML = `<span class="muted">โหลดรูปไม่ได้</span>`; if (btn) { btn.disabled = false; btn.textContent = "ลองอีกครั้ง"; } });
+  };
+  document.querySelectorAll("#panelBody [data-pg]").forEach((b) => (b.onclick = () => showGroup(b.dataset.pg)));
+  const cached = (g) => photoCache.has(t._doc + "|" + g);
+  ["before", "after"].forEach((g) => { if (pref(PREF.autoPhotos) || cached(g)) showGroup(g); });
   if (EDIT) {
     if ($id("dMove")) $id("dMove").onclick = () => {
       pickPoint("แตะตำแหน่งใหม่ของหมุดบนโมเดล (ใต้ท่า: แตะที่ผิวคาน/พื้นด้านล่าง)", async (p) => {
@@ -605,7 +649,7 @@ function showDetail(id) {
     };
     $id("dEdit").onclick = () => showForm(t.id);
     const del = $id("dDel");
-    del.onclick = () => {
+    if (del) del.onclick = () => {
       if (del.dataset.armed) {
         closePanel();
         store.deleteTag(t._doc).then(() => toast(`ลบ ${t.id} แล้ว`), (e) => toast(e?.code === "permission-denied" ? "ลบไม่สำเร็จ: ไม่มีสิทธิ์" : "ลบไม่สำเร็จ", 5000));
@@ -638,8 +682,10 @@ function showForm(id, draftTag) {
   const t = isNew ? { ...draftTag, id: nextId(), date: today(), photos: [] } : structuredClone(data.tags.find((x) => x.id === id));
   const oldId = isNew ? null : t.id;
   activeId = t.id; activeDoc = t._doc || null;
-  let photosChanged = isNew, photosReady = isNew;
-  if (!isNew) t.photos = [];
+  // รูป: แยกชุดก่อนซ่อม/หลังซ่อม — รูปเดิมโหลดเมื่อกดเท่านั้น, รูปใหม่ต่อท้าย, รูปที่ลบย้ายไปถังเก็บ
+  const ph = { before: { add: [], del: [], old: null }, after: { add: [], del: [], old: null } };
+  const prevSev = Number(t.severity);
+  delete t.photos;
   const opt = (arr, val) => (val && !arr.includes(val) ? [val, ...arr] : arr).map((a) => `<option ${a === val ? "selected" : ""}>${esc(a)}</option>`).join("");
   const sevOpt = SEVERITY.map((s) => `<option value="${s.key}" ${t.severity !== undefined && t.severity !== "" && Number(t.severity) === s.key ? "selected" : ""}>${s.label}</option>`).join("");
   const areaInfo = t.kind === "area"
@@ -651,8 +697,16 @@ function showForm(id, draftTag) {
     <div class="auto" id="idMsg">ตั้งให้ตรงกับเลขรันในรายงานได้ ห้ามซ้ำกับรายการอื่น</div>
     <label>ประเภทความเสียหาย *</label>
     <select name="type" required><option value="">— เลือก —</option>${opt(DAMAGE_TYPES, t.type)}</select>
-    <label>ระดับความรุนแรง *</label>
+    <label>สถานะความเสียหาย *</label>
     <select name="severity" required><option value="">— เลือก —</option>${sevOpt}</select>
+    <div id="repairBox" ${Number(t.severity) === REPAIRED ? "" : "hidden"}>
+      <div class="row2">
+        <div><label>วันที่ซ่อม</label><input type="date" name="repairDate" value="${esc(t.repairDate)}"></div>
+        <div><label>ระดับก่อนซ่อม</label><input value="${t.severityBefore != null ? sev(t.severityBefore).label : (Number(t.severity) === REPAIRED ? "-" : "(บันทึกให้อัตโนมัติ)")}" disabled></div>
+      </div>
+      <label>วิธีซ่อม / ผู้ดำเนินการ</label>
+      <input name="repairMethod" value="${esc(t.repairMethod)}" placeholder="เช่น ซ่อมด้วย Polymer Mortar — ผู้รับเหมา ก">
+    </div>
     <label>ตำแหน่ง / องค์อาคาร</label>
     <input name="element" value="${esc(t.element)}" placeholder="เช่น คานท่าเทียบเรือ แนว B3, พื้นลานกองตู้">
     ${areaInfo}
@@ -674,9 +728,12 @@ function showForm(id, draftTag) {
       <div><label>วันที่ตรวจ</label><input type="date" name="date" value="${esc(t.date)}"></div>
       <div><label>ผู้ตรวจ</label><input name="inspector" value="${esc(t.inspector || lastInspector())}"></div>
     </div>
-    <label>รูปถ่าย (ไม่บังคับ)</label>
-    <input type="file" id="photoInput" accept="image/*" multiple>
-    <div class="photos" id="photoList"></div>
+    <label id="lblBefore">${Number(t.severity) === REPAIRED ? "รูปก่อนซ่อม" : "รูปถ่าย"} (ไม่บังคับ)</label>
+    <div class="photo-edit" data-g="before"></div>
+    <div id="afterBox" ${Number(t.severity) === REPAIRED || t.photoAfterCount ? "" : "hidden"}>
+      <label>รูปหลังซ่อม</label>
+      <div class="photo-edit" data-g="after"></div>
+    </div>
     <div class="actions">
       <button class="btn primary" type="submit">บันทึก</button>
       <button class="btn" type="button" id="fCancel">ยกเลิก</button>
@@ -686,27 +743,39 @@ function showForm(id, draftTag) {
   panelMode = "form";
   const form = $id("tagForm");
   form.type.onchange = () => ($id("crackRow").hidden = !isCrack(form.type.value));
-  const renderPhotos = () => {
-    $id("photoList").innerHTML = t.photos.map((p, i) => `<div class="photo-wrap"><img src="${p}"><button type="button" class="btn rm" data-i="${i}">✕</button></div>`).join("");
-    $id("photoList").querySelectorAll(".rm").forEach((b) => b.onclick = () => { t.photos.splice(+b.dataset.i, 1); photosChanged = true; renderPhotos(); });
+  const onSev = () => {
+    const rep = Number(form.severity.value) === REPAIRED;
+    $id("repairBox").hidden = !rep; $id("afterBox").hidden = !(rep || t.photoAfterCount);
+    $id("lblBefore").textContent = (rep ? "รูปก่อนซ่อม" : "รูปถ่าย") + " (ไม่บังคับ)";
   };
-  renderPhotos();
-  if (!isNew) {
-    const orig = data.tags.find((x) => x.id === id);
-    if (orig.photoCount) $id("photoList").innerHTML = `<span class="muted">กำลังโหลดรูปเดิม…</span>`;
-    getPhotos(orig).then((ps) => { if (!photosChanged) { t.photos = [...ps]; } photosReady = true; if ($id("tagForm") === form) renderPhotos(); })
-      .catch(() => { photosReady = false; $id("photoList").innerHTML = `<span class="muted">โหลดรูปเดิมไม่ได้ — รูปเดิมจะไม่ถูกเปลี่ยน</span>`; });
-  }
-  $id("photoInput").onchange = async (e) => {
-    for (const f of e.target.files) { try { t.photos.push(await resizeImage(f)); photosChanged = true; } catch (_) { toast("อ่านรูปไม่ได้: " + f.name); } }
-    e.target.value = ""; renderPhotos();
+  form.severity.addEventListener("change", onSev);
+  const renderPh = (g) => {
+    const box = form.querySelector(`.photo-edit[data-g="${g}"]`); const st = ph[g];
+    const n = g === "after" ? (t.photoAfterCount || 0) : (t.photoCount || 0);
+    const oldHtml = st.old
+      ? st.old.filter((p) => !st.del.includes(p.name)).map((p) => `<div class="photo-wrap"><img src="${p.url}"><button type="button" class="btn rm" data-old="${esc(p.name)}">✕</button></div>`).join("")
+      : (n ? `<button type="button" class="btn small" data-loadold="1">มีรูปเดิม ${n} รูป — กดเพื่อดู/ลบ</button>` : "");
+    const newHtml = st.add.map((u, i) => `<div class="photo-wrap new"><img src="${u}"><button type="button" class="btn rm" data-new="${i}">✕</button></div>`).join("");
+    box.innerHTML = `<div class="photos">${oldHtml}${newHtml}</div><input type="file" accept="image/*" multiple>${st.del.length ? `<div class="auto">จะลบรูปเดิม ${st.del.length} รูป (ย้ายไปถังเก็บ กู้คืนได้)</div>` : ""}`;
+    box.querySelectorAll("[data-old]").forEach((b) => (b.onclick = () => { st.del.push(b.dataset.old); renderPh(g); }));
+    box.querySelectorAll("[data-new]").forEach((b) => (b.onclick = () => { st.add.splice(+b.dataset.new, 1); renderPh(g); }));
+    const lo = box.querySelector("[data-loadold]");
+    if (lo) lo.onclick = async () => { lo.disabled = true; lo.textContent = "กำลังโหลด…"; try { st.old = await getPhotoSet(t, g); } catch (_) { toast("โหลดรูปเดิมไม่ได้"); st.old = null; } renderPh(g); };
+    box.querySelector("input[type=file]").onchange = async (e) => {
+      for (const f of e.target.files) { try { st.add.push(await resizeImage(f)); } catch (_) { toast("อ่านรูปไม่ได้: " + f.name); } }
+      renderPh(g);
+    };
   };
+  renderPh("before"); renderPh("after");
   $id("fCancel").onclick = () => { if (isNew) closePanel(); else showDetail(t.id); };
   form.onsubmit = async (e) => {
     e.preventDefault();
     const fd = new FormData(form);
-    for (const k of ["type", "severity", "element", "dimL", "dimW", "dimD", "crackWidth", "description", "note", "date", "inspector"]) t[k] = (fd.get(k) ?? "").toString().trim();
+    for (const k of ["type", "severity", "element", "dimL", "dimW", "dimD", "crackWidth", "description", "note", "date", "inspector", "repairDate", "repairMethod"]) t[k] = (fd.get(k) ?? "").toString().trim();
     t.severity = Number(t.severity);
+    // เปลี่ยนเป็น "ซ่อมแซมแล้ว": เก็บระดับเดิมไว้
+    if (t.severity === REPAIRED && prevSev !== REPAIRED && !isNew) t.severityBefore = Number.isFinite(prevSev) ? prevSev : 0;
+    if (t.severity !== REPAIRED && !t.repairDate && !t.repairMethod) { delete t.repairDate; delete t.repairMethod; }
     const newId = (fd.get("tagId") ?? "").toString().trim();
     const idErr = !newId ? "กรุณาใส่รหัส"
       : /[?#&/\\"<>]/.test(newId) ? "รหัสห้ามมีอักขระ ? # & / \\ \" < >"
@@ -718,10 +787,16 @@ function showForm(id, draftTag) {
     t.updatedAt = new Date().toISOString();
     if (isNew) { t.createdAt = t.updatedAt; t._doc = store.newId(); }
     try { localStorage.setItem("dmgtags-inspector", t.inspector); } catch (_) {}
-    const photos = (photosChanged && (isNew || photosReady)) ? t.photos : null;
-    if (photos) photoCache.set(t._doc, { key: t._doc + "|" + t.updatedAt + "|" + photos.length, photos: [...photos] });
     const btn = form.querySelector("button[type=submit]"); btn.disabled = true; btn.textContent = "กำลังบันทึก…";
-    const saving = writeTag({ ...t, photos: undefined, photoCount: photos ? photos.length : t.photoCount }, photos);
+    const photoOps = async () => {
+      for (const g of ["before", "after"]) {
+        const st = ph[g];
+        if (st.del.length) await store.deletePhotos(t._doc, g, st.del);
+        if (st.add.length) { toast(`กำลังอัปโหลดรูป${g === "after" ? "หลังซ่อม" : ""} ${st.add.length} รูป…`, 8000); await store.addPhotos(t._doc, g, st.add); }
+        if (st.del.length || st.add.length) photoCache.delete(t._doc + "|" + g);
+      }
+    };
+    const saving = writeTag({ ...t }, null).then(() => (store.addPhotos ? photoOps() : null));
     // แสดงผลทันที (ข้อมูลในเครื่องอัปเดตก่อน แล้วซิงก์ขึ้นออนไลน์ตามหลัง)
     activeDoc = t._doc; panelMode = "detail";
     setTimeout(() => { const nt = data.tags.find((x) => x._doc === t._doc); if (nt) showDetail(nt.id); }, 50);
@@ -768,7 +843,7 @@ function renderList() {
   const items = [...data.tags].sort(byId).filter(shownOnModel);
   $id("listItems").innerHTML = items.length ? items.map((t) => `<div class="list-item${t.id === activeId ? " sel" : ""}" data-id="${esc(t.id)}">
       <span class="dot" style="background:${sev(t.severity).color};margin-top:4px"></span>
-      <div><b>${esc(t.id)}</b> ${esc(t.type)}<div class="meta">${esc(t.element || "")}${t.kind === "area" ? ` · ${fmt(t.area)} ตร.ม.` : ""}${t.photoCount ? ` · รูป ${t.photoCount}` : ""}${t.needsReview ? ` · <span class="warn-txt">⚠ ตรวจตำแหน่ง</span>` : ""}</div></div>
+      <div><b>${esc(t.id)}</b> ${esc(t.type)}<div class="meta">${esc(t.element || "")}${t.kind === "area" ? ` · ${fmt(t.area)} ตร.ม.` : ""}${t.photoCount ? ` · รูป ${t.photoCount}` : ""}${t.photoAfterCount ? ` · หลังซ่อม ${t.photoAfterCount}` : ""}${t.needsReview ? ` · <span class="warn-txt">⚠ ตรวจตำแหน่ง</span>` : ""}</div></div>
     </div>`).join("") : `<p class="muted">${data.tags.length ? "ไม่มีรายการตามตัวกรอง" : (EDIT ? "ยังไม่มีรายการ — กด ＋ ปักหมุด หรือ ▱ วาดพื้นที่" : "ยังไม่มีรายการความเสียหาย")}</p>`;
   $id("listItems").querySelectorAll(".list-item").forEach((el) => el.onclick = () => {
     const t = data.tags.find((x) => x.id === el.dataset.id); flyTo(t); showDetail(t.id);
@@ -776,7 +851,7 @@ function renderList() {
   $id("listItems").querySelector(".sel")?.scrollIntoView({ block: "nearest" });
 }
 $id("fType").innerHTML = `<option value="">ทุกประเภท</option>${DAMAGE_TYPES.map((d) => `<option>${esc(d)}</option>`).join("")}`;
-$id("fSev").innerHTML = `<option value="">ทุกระดับ</option>${SEVERITY.map((s) => `<option value="${s.key}">${s.label}</option>`).join("")}`;
+$id("fSev").innerHTML = `<option value="">ทุกสถานะ</option>${SEVERITY.map((s) => `<option value="${s.key}">${s.label}</option>`).join("")}`;
 $id("fSurf").innerHTML = `<option value="">ทุกตำแหน่ง</option><option value="top">ผิวบนท่า</option><option value="under">ใต้ท่า</option><option value="manual">ปักเอง</option><option value="check">⚠ ตำแหน่งยังไม่ชัวร์</option>`;
 $id("fType").onchange = $id("fSev").onchange = $id("fSurf").onchange = () => { rebuildAll(); };
 $id("btnCloseList").onclick = () => setListOpen(false);
@@ -799,11 +874,12 @@ async function exportJson(subset) {
   toast("ดาวน์โหลดไฟล์สำรองแล้ว", 3000);
 }
 function exportCsv() {
-  const head = ["รหัส", "ชนิด", "ประเภทความเสียหาย", "ระดับความรุนแรง", "ตำแหน่ง/องค์อาคาร", "พื้นที่ (ตร.ม.)", "ยาวจากโมเดล (ม.)", "กว้างจากโมเดล (ม.)",
-    "ยาววัดเพิ่ม (ม.)", "กว้างวัดเพิ่ม (ม.)", "ลึก (มม.)", "ความกว้างรอยร้าว (มม.)", "รายละเอียด", "หมายเหตุ", "วันที่ตรวจ", "ผู้ตรวจ", "E", "N", "Z", "จำนวนรูป", "ลิงก์"];
+  const head = ["รหัส", "ชนิด", "ประเภทความเสียหาย", "สถานะความเสียหาย", "ระดับก่อนซ่อม", "วันที่ซ่อม", "วิธีซ่อม/ผู้ดำเนินการ", "ตำแหน่ง/องค์อาคาร", "พื้นที่ (ตร.ม.)", "ยาวจากโมเดล (ม.)", "กว้างจากโมเดล (ม.)",
+    "ยาววัดเพิ่ม (ม.)", "กว้างวัดเพิ่ม (ม.)", "ลึก (มม.)", "ความกว้างรอยร้าว (มม.)", "รายละเอียด", "หมายเหตุ", "วันที่ตรวจ", "ผู้ตรวจ", "E", "N", "Z", "รูปก่อนซ่อม", "รูปหลังซ่อม", "แก้ไขล่าสุดโดย", "ลิงก์"];
   const base = shareUrl();
-  const rows = [...data.tags].sort(byId).map((t) => [t.id, t.kind === "area" ? "พื้นที่" : "จุด", t.type, sev(t.severity).label, t.element, t.area ?? "", t.length ?? "", t.width ?? "",
-    t.dimL, t.dimW, t.dimD, t.crackWidth, t.description, t.note, t.date, t.inspector, ...t.position, t.photoCount || 0, base + "?tag=" + t.id]);
+  const rows = [...data.tags].sort(byId).map((t) => [t.id, t.kind === "area" ? "พื้นที่" : "จุด", t.type, sev(t.severity).label,
+    t.severityBefore != null ? sev(t.severityBefore).label : "", t.repairDate || "", t.repairMethod || "", t.element, t.area ?? "", t.length ?? "", t.width ?? "",
+    t.dimL, t.dimW, t.dimD, t.crackWidth, t.description, t.note, t.date, t.inspector, ...t.position, t.photoCount || 0, t.photoAfterCount || 0, t.updatedBy || "", base + "?tag=" + t.id]);
   const csv = [head, ...rows].map((r) => r.map((v) => `"${String(v ?? "").replace(/"/g, '""')}"`).join(",")).join("\r\n");
   download("damage-summary.csv", "﻿" + csv, "text/csv");
 }
@@ -857,8 +933,39 @@ function showEditors() {
   };
   draw_();
 }
+const ROLE_TEXT = { owner: "เจ้าของโครงการ", team: "ทีม Performax", cpac: "ทีม CPAC" };
+function showKeyLogin() {
+  openPanel("เข้าสู่โหมดแก้ไข", `<form class="form" id="keyForm" autocomplete="off">
+    <label>รหัสสำหรับแก้ไข</label>
+    <input type="password" name="k" required autocomplete="current-password" placeholder="ใส่รหัสที่ได้รับ">
+    <div class="auto" id="keyMsg">รหัสจะจำไว้ในเครื่องนี้ ครั้งต่อไปเปิดแล้วแก้ไขได้ทันที (กดชื่อมุมขวาบนเพื่อออก)</div>
+    <div class="actions"><button class="btn primary" type="submit">เข้าสู่โหมดแก้ไข</button><button class="btn" type="button" id="kCancel">ยกเลิก</button></div>
+  </form>`);
+  panelMode = "login";
+  const f = $id("keyForm"); f.k.focus();
+  $id("kCancel").onclick = closePanel;
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    const k = f.k.value.trim(); const msg = $id("keyMsg");
+    msg.textContent = "กำลังตรวจรหัส…"; msg.style.color = "";
+    try {
+      const r = await store.checkKey(k);
+      if (!r) { msg.textContent = "รหัสไม่ถูกต้อง"; msg.style.color = "#f85149"; return; }
+      try { localStorage.setItem(KEY_STORE, k); } catch (_) {}
+      msg.textContent = `ยืนยันแล้ว — ${ROLE_TEXT[r.role] || r.role} กำลังเปิดโหมดแก้ไข…`;
+      history.replaceState(null, "", location.pathname + location.search); location.reload();
+    } catch (err) { msg.textContent = "ตรวจรหัสไม่ได้ — ตรวจการเชื่อมต่ออินเทอร์เน็ต"; msg.style.color = "#f85149"; }
+  };
+}
 $id("btnLogin").onclick = async (e) => {
   e.stopPropagation();
+  if (store && store.kind === "gas") {
+    if (!EDIT) { showKeyLogin(); return; }
+    const m = $id("userMenu");
+    $id("userEmail").textContent = `แก้ไขในนาม ${auth.name || "-"} · ${ROLE_TEXT[auth.role] || ""}`;
+    $id("btnLogout").textContent = "ออกจากโหมดแก้ไข";
+    m.hidden = !m.hidden; return;
+  }
   if (!auth.user || auth.user.isAnonymous) {
     try { await store.signIn(); } catch (err) { if (err?.code !== "auth/popup-closed-by-user") toast("เข้าสู่ระบบไม่สำเร็จ: " + (err?.code || err?.message || err), 6000); }
     return;
@@ -867,7 +974,9 @@ $id("btnLogin").onclick = async (e) => {
   $id("userEmail").textContent = auth.email + (EDIT ? (auth.isOwner ? " · เจ้าของ" : " · ผู้แก้ไข") : " · ไม่มีสิทธิ์แก้ไข");
   m.hidden = !m.hidden;
 };
-$id("btnLogout").onclick = () => { $id("userMenu").hidden = true; store.signOut(); cancelDraw(); if (panelMode === "form" || panelMode === "editors") closePanel(); };
+$id("btnLogout").onclick = () => {
+  if (store && store.kind === "gas") { try { localStorage.removeItem(KEY_STORE); } catch (_) {} history.replaceState(null, "", location.pathname + location.search); location.reload(); return; }
+  $id("userMenu").hidden = true; store.signOut(); cancelDraw(); if (panelMode === "form" || panelMode === "editors") closePanel(); };
 document.addEventListener("click", (e) => { if (!$id("userMenu").contains(e.target)) $id("userMenu").hidden = true; });
 addEventListener("online", () => setSync("busy", "กำลังซิงก์…"));
 addEventListener("offline", () => setSync("off", "ออฟไลน์ — จะบันทึกขึ้นออนไลน์เมื่อมีสัญญาณ"));
@@ -999,7 +1108,7 @@ function buildReportTag(it, model) {
   const down = isUnder ? UNDER_DEPTH : 0;
   const t = {
     id: it.id, source: REPORT_SOURCE, surface: it.surface, zone: it.zone, gridText: it.gridText, locText: it.locText,
-    type: it.damage, severity: SEV_MAP[it.severity] ?? 0, element: `${isUnder ? "ใต้ท่า" : "ผิวบนท่า"} Zone ${it.zone} · ${it.element}`,
+    type: it.damage, severity: it.status === "ซ่อมแล้ว" ? REPAIRED : (SEV_MAP[it.severity] ?? 0), ...(it.status === "ซ่อมแล้ว" ? { severityBefore: SEV_MAP[it.severity] ?? 0, repairMethod: "รายงาน CPAC ระบุว่าซ่อมแล้ว" } : {}), element: `${isUnder ? "ใต้ท่า" : "ผิวบนท่า"} Zone ${it.zone} · ${it.element}`,
     description: `ตามรายงาน: ${it.element}${it.damage ? " — " + it.damage : ""}`, note: it.reviewNote || "",
     reportArea: it.area, reportPage: it.page, repairStatus: it.status, approx: isUnder || !!loc.isRect,
     inspector: "CPAC (รายงาน 6 พ.ย. 2569)", date: "2026-11-06",
@@ -1091,13 +1200,29 @@ function showDeletePanel(scope) {
 // ---------- จุด save (เก็บได้หลายจุด) ----------
 // meta/savepoint = จุดที่ 1 (กริดเสร็จ), meta/savepoint2, savepoint3 … = จุดถัดไป
 // แต่ละจุดเก็บ: กริด + สำเนารายการ (ไม่รวมรูป) ณ เวลานั้น
-const SP_KEYS = ["savepoint", "savepoint2", "savepoint3", "savepoint4", "savepoint5"];
+const SP_KEYS = ["savepoint", "savepoint2", "savepoint3", "savepoint4", "savepoint5", "savepoint6", "savepoint7", "savepoint8", "savepoint9", "savepoint10"];
 const savepoints = {};
+let spState = "idle"; // idle | loading | ready
+const spSeen = new Set();
+function loadSavepoints() {
+  if (spState !== "idle" || !store?.subscribeMeta) return;
+  spState = "loading";
+  SP_KEYS.forEach((k) => store.subscribeMeta(k, (m) => {
+    if (m && !m.deleted) savepoints[k] = m; else delete savepoints[k];
+    spSeen.add(k); if (spSeen.size >= SP_KEYS.length) spState = "ready";
+    if (panelMode === "savepoint" && (spState === "ready")) showSavepointPanel();
+  }));
+}
+let autoBackups = null;
 function tagSnapshot() {
   return data.tags.map((t) => { const c = { ...t }; delete c._pending; delete c.serverUpdatedAt; delete c.photos; return c; });
 }
 function snapTags(sp) { if (sp.tagsJson) { try { return JSON.parse(sp.tagsJson); } catch (_) { return []; } } return sp.tags || []; }
 function showSavepointPanel() {
+  if (spState !== "ready") {
+    loadSavepoints();
+    openPanel("จุด save", `<p class="muted">กำลังโหลดรายการจุด save…</p>`); panelMode = "savepoint"; return;
+  }
   const list = SP_KEYS.filter((k) => savepoints[k]).map((k) => [k, savepoints[k]]);
   const nextKey = SP_KEYS.find((k) => !savepoints[k]);
   openPanel("จุด save", `
@@ -1112,8 +1237,28 @@ function showSavepointPanel() {
     <div class="form" id="spConfirm" hidden><label id="spLabel"></label><input id="spWord" autocomplete="off" placeholder="พิมพ์ ย้อนกลับ"><div class="actions"><button class="btn danger" id="spGo" disabled>ยืนยันย้อนกลับ</button></div><div class="auto" id="spMsg"></div></div>
     <hr style="border-color:var(--line)">
     ${nextKey ? `<div class="form"><label>ชื่อจุด save ใหม่</label><input id="spName" value="ขั้นที่ ${list.length + 1}"></div>
-      <div class="actions"><button class="btn primary" id="spNew">บันทึกจุด save ใหม่จากสถานะตอนนี้</button></div>` : `<p class="muted">ครบ ${SP_KEYS.length} จุดแล้ว</p>`}`);
+      <div class="actions"><button class="btn primary" id="spNew">บันทึกจุด save ใหม่จากสถานะตอนนี้</button></div>` : `<p class="muted">ครบ ${SP_KEYS.length} จุดแล้ว</p>`}
+    ${store?.listBackups ? `<hr style="border-color:var(--line)"><b>สำรองอัตโนมัติ (ก่อนทีม CPAC แก้ไข)</b>
+      <div id="abList">${autoBackups ? (autoBackups.length ? autoBackups.map((b) => `<div class="fit">${esc(b.name)}<br><span class="muted">${esc(new Date(b.created).toLocaleString("th-TH"))}</span>
+        <div class="actions"><button class="btn danger" data-ab="${esc(b.id)}">ย้อนกลับไปชุดนี้</button></div></div>`).join("") : `<p class="muted">ยังไม่มีการสำรองอัตโนมัติ</p>`)
+        : `<div class="actions"><button class="btn" id="abLoad">แสดงรายการสำรองอัตโนมัติ</button></div>`}</div>` : ""}`);
   panelMode = "savepoint";
+  $id("abLoad") && ($id("abLoad").onclick = async () => {
+    $id("abLoad").disabled = true; $id("abLoad").textContent = "กำลังโหลด…";
+    try { autoBackups = await store.listBackups(); } catch (e) { toast("โหลดรายการสำรองไม่ได้: " + (e?.detail || e?.message || e), 5000); }
+    showSavepointPanel();
+  });
+  $id("panelBody").querySelectorAll("[data-ab]").forEach((b) => b.onclick = () => {
+    const bk = autoBackups.find((x) => x.id === b.dataset.ab);
+    $id("spConfirm").hidden = false; $id("spLabel").textContent = `ย้อนกลับไป "${bk.name}" — รายการทั้งหมดจะกลับไปเป็นตามชุดสำรองนี้ (ระบบสำรองสถานะปัจจุบันไว้ก่อนให้อัตโนมัติ) พิมพ์คำว่า “ย้อนกลับ” เพื่อยืนยัน`;
+    $id("spWord").value = ""; $id("spGo").disabled = true;
+    $id("spWord").oninput = (e) => { $id("spGo").disabled = e.target.value.trim() !== "ย้อนกลับ"; };
+    $id("spGo").onclick = async () => {
+      $id("spGo").disabled = true; $id("spMsg").textContent = "กำลังย้อนกลับ…";
+      try { const r = await store.restoreBackup(bk.id); autoBackups = null; toast(`ย้อนกลับแล้ว (${r.restored} รายการ)`, 5000); showSavepointPanel(); }
+      catch (e) { $id("spMsg").textContent = "ย้อนกลับไม่สำเร็จ: " + (e?.detail || e?.message || e); }
+    };
+  });
   $id("spNew") && ($id("spNew").onclick = async () => {
     const sp2 = { label: $id("spName").value.trim() || nextKey, createdAt: new Date().toISOString(), grid: JSON.parse(JSON.stringify(gridMeta)), tagCount: data.tags.length, tagsJson: JSON.stringify(tagSnapshot()) };
     try { await store.setMeta(nextKey, sp2); savepoints[nextKey] = sp2; toast("บันทึกจุด save แล้ว"); showSavepointPanel(); }
@@ -1153,7 +1298,11 @@ async function restoreSavepoint(sp) {
 function hideMenus() { $id("moreMenu").hidden = true; $id("legend").hidden = true; }
 $id("btnList").onclick = () => { hideMenus(); setListOpen(!listOpen); };
 $id("btnLegend").onclick = () => { const l = $id("legend"); l.hidden = !l.hidden; };
-$id("legendItems").innerHTML = SEVERITY.map((s) => `<div class="sev-row"><span class="dot" style="background:${s.color}"></span>${s.key} — ${s.label}</div>`).join("");
+$id("legendItems").innerHTML = SEVERITY.map((s) => `<div class="sev-row"><span class="dot" style="background:${s.color}"></span>${s.label}</div>`).join("");
+$id("prefAuto").checked = pref(PREF.autoPhotos);
+$id("prefSaver").checked = pref(PREF.saver);
+$id("prefAuto").onchange = (e) => setPref(PREF.autoPhotos, e.target.checked);
+$id("prefSaver").onchange = (e) => { setPref(PREF.saver, e.target.checked); applyBudget(); toast(e.target.checked ? "เปิดโหมดประหยัดเน็ต — โมเดลจะโหลดจุดน้อยลง" : "ปิดโหมดประหยัดเน็ตแล้ว", 3000); };
 $id("btnClosePanel").onclick = closePanel;
 $id("btnAddPin").onclick = () => startDraw("pin");
 $id("btnAddArea").onclick = () => startDraw("area");

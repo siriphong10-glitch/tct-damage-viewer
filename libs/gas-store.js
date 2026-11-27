@@ -11,7 +11,7 @@ export function createGasStore(cfg) {
   let auth = { user: null, email: "", isOwner: false, isEditor: false, viaLink: false, editors: [] };
 
   const rand = () => { const a = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"; let s = ""; const b = crypto.getRandomValues(new Uint8Array(20)); for (const x of b) s += a[x % 62]; return s; };
-  const fail = (msg) => Object.assign(new Error(msg), { code: msg === "denied" ? "permission-denied" : msg });
+  const fail = (msg) => Object.assign(new Error(msg), { code: msg === "denied" || msg === "not-allowed" ? "permission-denied" : msg, detail: msg });
 
   async function get(params) {
     const r = await fetch(url + "?" + new URLSearchParams({ ...params, _: Date.now() }), { redirect: "follow" });
@@ -27,6 +27,7 @@ export function createGasStore(cfg) {
         if (!r.ok) throw fail("http-" + r.status);
         const j = await r.json();
         if (!j.ok) throw fail(j.error || "error");
+        if (j.autoBackup && cfg.onAutoBackup) cfg.onAutoBackup(j.autoBackup);
         return j;
       } catch (e) {
         if (e.code === "permission-denied" || i >= tries - 1) throw e;
@@ -78,7 +79,7 @@ export function createGasStore(cfg) {
   // ตรวจรหัสแก้ไขจากลิงก์
   (async () => {
     if (!key) { authCbs.forEach((cb) => cb(auth)); return; }
-    try { await post({ a: "check" }, 2); auth = { ...auth, isEditor: true, viaLink: true }; }
+    try { const j = await post({ a: "check" }, 2); auth = { ...auth, isEditor: true, viaLink: true, role: j.role || "owner", name: j.name || "", isOwner: j.role === "owner", isStaff: j.role !== "cpac" }; }
     catch (e) { if (e.code === "permission-denied") cfg.onKeyRejected && cfg.onKeyRejected(e); }
     authCbs.forEach((cb) => cb(auth));
   })();
@@ -131,7 +132,20 @@ export function createGasStore(cfg) {
         rev = j.rev; emit();
       } catch (e) { docs.forEach((d) => pending.delete(d)); emit(); throw e; }
     },
-    async loadPhotos(doc) { const j = await get({ a: "photos", doc }); return j.photos || []; },
+    // รูป: group = "before" (ก่อนซ่อม/รูปเดิม) | "after" (หลังซ่อม) → [{name, url}]
+    async loadPhotos(doc, group) {
+      const j = await get({ a: "photos", doc, group: group || "before" });
+      return (j.photos || []).map((p) => (typeof p === "string" ? { name: "", url: p } : p));
+    },
+    async addPhotos(doc, group, photos) { if (!photos.length) return null; const j = await post({ a: "addPhotos", doc, group, photos }); poll(true); return j; },
+    async deletePhotos(doc, group, names) { if (!names.length) return null; const j = await post({ a: "deletePhotos", doc, group, names }); poll(true); return j; },
+    async listBackups() { return (await post({ a: "listBackups" })).backups || []; },
+    async restoreBackup(id) { const j = await post({ a: "restoreBackup", id }); await poll(true); return j; },
+    async backfillPhotoInfo(offset, limit) { return post({ a: "backfillPhotoInfo", offset, limit }); },
+    async checkKey(k) {
+      const r = await fetch(url, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ a: "check", key: k }), redirect: "follow" });
+      const j = await r.json(); return j.ok ? { role: j.role, name: j.name } : null;
+    },
     subscribeMeta(name, cb) {
       (metaSubs[name] ||= []).push(cb);
       fetchMetas([name]);

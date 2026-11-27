@@ -147,3 +147,10 @@ body.panel-open{--r:400px}
 
 .tag-label.check .chip{box-shadow:0 0 0 2px #ffcc00,0 0 0 4px #0008}
 .warn-txt{color:#b26b00;font-weight:600}
+
+.photo-group{margin-top:10px}
+.pg-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px}
+.btn.small{padding:4px 10px;font-size:12px}
+.photo-wrap.new img{outline:2px solid #3fb950}
+.pref{display:flex;gap:8px;align-items:center;font-size:13px;margin:6px 0;cursor:pointer}
+.photo-edit .photos{margin-bottom:6px}

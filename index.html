@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
 <title>Damage Tagging — TCT Point Cloud</title>
 <link rel="stylesheet" href="libs/potree/potree.css">
-<link rel="stylesheet" href="app.css?v=20261120b">
-<script src="config.js?v=20261120a"></script>
+<link rel="stylesheet" href="app.css?v=20261128a">
+<script src="config.js?v=20261128a"></script>
 <script src="libs/jquery-3.1.1.min.js"></script>
 <script src="libs/BinaryHeap.js"></script>
 <script src="libs/tween.min.js"></script>
@@ -42,17 +42,17 @@
   <div id="moreMenu" class="menu" hidden>
     <button data-act="csv">ดาวน์โหลดตารางสรุป (CSV)</button>
     <button data-act="export">ดาวน์โหลดไฟล์สำรอง (JSON)</button>
-    <button data-act="import">นำเข้าจากไฟล์ JSON</button>
+    <button data-act="import" data-staff>นำเข้าจากไฟล์ JSON</button>
     <div id="menuTools" hidden>
-      <button data-act="grid">ตั้งกริดอ้างอิง</button>
-      <button data-act="savepoint">จุด save / ย้อนกลับ</button>
-      <button data-act="report">นำเข้ารายการจากรายงาน</button>
-      <button data-act="del-report">ลบรายการที่นำเข้าจากรายงาน</button>
-      <button data-act="del-all">ลบรายการทั้งหมด</button>
+      <button data-act="grid" data-staff>ตั้งกริดอ้างอิง</button>
+      <button data-act="savepoint" data-staff>จุด save / ย้อนกลับ</button>
+      <button data-act="report" data-staff>นำเข้ารายการจากรายงาน</button>
+      <button data-act="del-report" data-staff>ลบรายการที่นำเข้าจากรายงาน</button>
+      <button data-act="del-all" data-staff>ลบรายการทั้งหมด</button>
     </div>
     <div id="menuShare" hidden>
       <button data-act="share-view">คัดลอกลิงก์ดูอย่างเดียว</button>
-      <button data-act="share-edit">คัดลอกลิงก์แก้ไข</button>
+      <button data-act="share-edit" data-staff>คัดลอกลิงก์แก้ไข</button>
     </div>
     <button data-act="editors" id="menuEditors" hidden>จัดการผู้แก้ไข</button>
   </div>
@@ -87,8 +87,11 @@
 </aside>
 
 <div id="legend" class="popover" hidden>
-  <h3>ระดับความรุนแรง</h3>
+  <h3>สถานะความเสียหาย</h3>
   <div id="legendItems"></div>
+  <h3>ตั้งค่าอุปกรณ์นี้</h3>
+  <label class="pref"><input type="checkbox" id="prefAuto"> โหลดรูปอัตโนมัติเมื่อเปิดรายละเอียด</label>
+  <label class="pref"><input type="checkbox" id="prefSaver"> โหมดประหยัดเน็ต (โมเดลโหลดจุดน้อยลง)</label>
   <p class="muted">● หมุด = ตำแหน่งความเสียหาย &nbsp; ▱ พื้นที่ = ขอบเขตความเสียหาย</p>
   <p class="muted">แตะที่ป้ายบนโมเดลเพื่อดูรายละเอียด</p>
 </div>
@@ -96,6 +99,6 @@
 <div id="toast" hidden></div>
 <div id="loading">กำลังโหลดโมเดล…</div>
 
-<script type="module" src="app.js?v=20261120b"></script>
+<script type="module" src="app.js?v=20261128a"></script>
 </body>
 </html>
